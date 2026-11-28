@@ -11,7 +11,8 @@ public static class PdfExporter
     private const string ColoreEtichetta = "#555555"; // grigio per i nomi delle righe
     private const string ColoreLinea = "#DDDDDD";     // grigio chiaro per le linee
 
-    public static void Export(HardwareReport report, string percorsoFile)
+    /// <param name="sensori">Valori dei sensori da includere (facoltativo).</param>
+    public static void Export(HardwareReport report, string percorsoFile, SensorSnapshot? sensori = null)
     {
         // Licenza gratuita "Community" di QuestPDF (uso personale / piccole realtà)
         QuestPDF.Settings.License = LicenseType.Community;
@@ -75,6 +76,9 @@ public static class PdfExporter
                             }
                         });
                     }
+
+                    if (sensori != null && sensori.Rows.Count > 0)
+                        col.Item().Element(c => SezioneSensori(c, sensori));
                 });
 
                 pagina.Footer().AlignCenter().Text(t =>
@@ -93,6 +97,50 @@ public static class PdfExporter
     {
         c.Background(ColoreTitolo).PaddingVertical(4).PaddingHorizontal(8)
             .Text(titolo).FontSize(12).Bold().FontColor(Colors.White);
+    }
+
+    private static void SezioneSensori(IContainer c, SensorSnapshot sensori)
+    {
+        c.Column(sez =>
+        {
+            sez.Item().EnsureSpace(110).Element(x => IntestazioneSezione(x, "Sensori in tempo reale"));
+            sez.Item().PaddingTop(4)
+                .Text($"Valori letti il {Fmt.DataOra(sensori.TakenAt)}. Minimo e massimo sono quelli registrati da quando il programma è aperto.")
+                .FontColor(ColoreEtichetta).Italic();
+
+            foreach (var gruppo in sensori.Rows.GroupBy(r => r.Hardware))
+            {
+                sez.Item().PaddingTop(8).Column(v =>
+                {
+                    v.Item().EnsureSpace(60).Text(gruppo.Key).Bold().FontSize(10.5f);
+                    v.Item().PaddingTop(2).Table(t =>
+                    {
+                        t.ColumnsDefinition(cd =>
+                        {
+                            cd.ConstantColumn(95);
+                            cd.RelativeColumn();
+                            cd.ConstantColumn(72);
+                            cd.ConstantColumn(72);
+                            cd.ConstantColumn(72);
+                        });
+
+                        t.Header(h =>
+                        {
+                            foreach (var titolo in new[] { "Tipo", "Sensore", "Attuale", "Minimo", "Massimo" })
+                                h.Cell().BorderBottom(1).BorderColor(ColoreEtichetta).PaddingVertical(2)
+                                    .Text(titolo).Bold().FontColor(ColoreEtichetta);
+                        });
+
+                        foreach (var r in gruppo)
+                        {
+                            foreach (var testo in new[] { r.Category, r.Name, r.Value, r.Min, r.Max })
+                                t.Cell().BorderBottom(0.5f).BorderColor(ColoreLinea).PaddingVertical(2).PaddingRight(4)
+                                    .Text(testo);
+                        }
+                    });
+                });
+            }
+        });
     }
 
     private static void TabellaProprieta(IContainer c, List<Prop> righe)

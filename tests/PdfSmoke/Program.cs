@@ -26,5 +26,15 @@ foreach (var nome in categorie)
 report.Sections.Add(new HardwareSection("vuota", "Categoria senza dispositivi"));
 report.Sections.Add(new HardwareSection("errore", "Categoria con errore") { Error = "Accesso negato (prova)" });
 
-PdfExporter.Export(report, percorso);
+var sensori = new SensorSnapshot { TakenAt = DateTime.Now };
+foreach (var hw in new[] { "CPU - Processore di prova", "GPU - Scheda video di prova", "Disco - SSD di prova" })
+{
+    for (int i = 0; i < 12; i++)
+    {
+        string tipo = i % 3 == 0 ? "Temperatura" : i % 3 == 1 ? "Carico" : "Frequenza";
+        sensori.Rows.Add(new SensorRow($"{hw}/{i}", hw, tipo, $"Sensore {i}", "54,0 °C", "38,5 °C", "81,2 °C"));
+    }
+}
+
+PdfExporter.Export(report, percorso, sensori);
 Console.WriteLine($"PDF creato: {percorso} ({new FileInfo(percorso).Length} byte)");

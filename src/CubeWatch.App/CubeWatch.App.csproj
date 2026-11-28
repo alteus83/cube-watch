@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CubeWatch.Core\CubeWatch.Core.csproj" />
+    <ProjectReference Include="..\CubeWatch.Sensors\CubeWatch.Sensors.csproj" />
   </ItemGroup>
 
 </Project>

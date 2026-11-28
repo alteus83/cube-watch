@@ -45,3 +45,20 @@ public sealed class HardwareReport
     public List<Prop> Summary { get; } = new();
     public List<HardwareSection> Sections { get; } = new();
 }
+
+/// <summary>Una riga di sensore già pronta da mostrare: ad esempio "Temperatura - CPU Package - 54,0 °C".</summary>
+public sealed record SensorRow(
+    string Key,       // identificativo univoco del sensore
+    string Hardware,  // componente a cui appartiene (es. "CPU - Intel Core i7-12700K")
+    string Category,  // tipo di misura (Temperatura, Carico, Ventole...)
+    string Name,      // nome del sensore
+    string Value,     // valore attuale
+    string Min,       // minimo da quando il programma è aperto
+    string Max);      // massimo da quando il programma è aperto
+
+/// <summary>Una "fotografia" di tutti i sensori in un certo istante.</summary>
+public sealed class SensorSnapshot
+{
+    public DateTime TakenAt { get; init; }
+    public List<SensorRow> Rows { get; } = new();
+}

@@ -1,16 +1,21 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using CubeWatch.Core;
+using CubeWatch.Sensors;
 
 namespace CubeWatch.App;
 
 /// <summary>
 /// La finestra principale: a sinistra l'elenco delle categorie,
 /// a destra i dettagli, in alto i pulsanti "Aggiorna" ed "Esporta PDF".
+/// La voce "Sensori in tempo reale" mostra i valori aggiornati ogni secondo.
 /// </summary>
 public sealed class MainForm : Form
 {
     private const string NomeRiepilogo = "Riepilogo";
+    private const string NomeSensori = "Sensori in tempo reale";
+    private const string LinkPawnIo = "https://pawnio.eu";
 
     private readonly ListBox _categorie = new()
     {
@@ -20,21 +25,34 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 10.5f),
     };
 
-    private readonly ListView _dettagli = new()
+    // Vista dei dettagli (informazioni fisse)
+    private readonly ListView _dettagli = NuovaLista(ColumnHeaderStyle.None);
+
+    // Vista dei sensori (valori che cambiano)
+    private readonly Panel _pannelloSensori = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly ListView _sensori = NuovaLista(ColumnHeaderStyle.Nonclickable);
+    private readonly LinkLabel _avviso = new()
     {
-        Dock = DockStyle.Fill,
-        View = View.Details,
-        FullRowSelect = true,
-        ShowGroups = true,
-        HeaderStyle = ColumnHeaderStyle.None,
-        BorderStyle = BorderStyle.None,
-        MultiSelect = true,
-        Font = new Font("Segoe UI", 9.5f),
+        Dock = DockStyle.Top,
+        AutoSize = false,
+        Height = 64,
+        Padding = new Padding(10, 8, 10, 8),
+        BackColor = Color.FromArgb(255, 244, 206),
+        ForeColor = Color.FromArgb(90, 70, 0),
+        Visible = false,
     };
 
     private readonly ToolStripButton _btnAggiorna = new("Aggiorna") { DisplayStyle = ToolStripItemDisplayStyle.Text };
     private readonly ToolStripButton _btnPdf = new("Esporta PDF...") { DisplayStyle = ToolStripItemDisplayStyle.Text, Enabled = false };
     private readonly ToolStripLabel _stato = new("Pronto");
+
+    private readonly SensorMonitor _monitor = new();
+    private readonly System.Windows.Forms.Timer _timerSensori = new() { Interval = 1000 };
+    private SensorSnapshot? _ultimaFoto;
+    private List<string> _chiaviMostrate = new();
+    private bool _sensoriPronti;
+    private bool _letturaSensoriInCorso;
+    private string? _erroreSensori;
 
     private HardwareReport? _report;
     private bool _occupato;
@@ -50,8 +68,20 @@ public sealed class MainForm : Form
         // Usa come icona della finestra la stessa icona incorporata nell'exe
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { /* resta l'icona standard */ }
 
+        if (SensorMonitor.IsAdministrator()) Text += " (amministratore)";
+
         _dettagli.Columns.Add("Proprietà", 260);
         _dettagli.Columns.Add("Valore", 600);
+
+        _sensori.Columns.Add("Tipo", 130);
+        _sensori.Columns.Add("Sensore", 260);
+        _sensori.Columns.Add("Attuale", 120, HorizontalAlignment.Right);
+        _sensori.Columns.Add("Minimo", 120, HorizontalAlignment.Right);
+        _sensori.Columns.Add("Massimo", 120, HorizontalAlignment.Right);
+
+        // Ordine: prima ciò che riempie, poi ciò che sta in alto
+        _pannelloSensori.Controls.Add(_sensori);
+        _pannelloSensori.Controls.Add(_avviso);
 
         var divisore = new SplitContainer
         {
@@ -62,6 +92,7 @@ public sealed class MainForm : Form
         };
         divisore.Panel1.Controls.Add(_categorie);
         divisore.Panel2.Controls.Add(_dettagli);
+        divisore.Panel2.Controls.Add(_pannelloSensori);
         divisore.SplitterDistance = 250;
 
         var barra = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 4, 6, 4) };
@@ -70,7 +101,6 @@ public sealed class MainForm : Form
         barra.Items.Add(new ToolStripSeparator());
         barra.Items.Add(_stato);
 
-        // L'ordine conta: prima il contenuto che riempie, poi la barra in alto
         Controls.Add(divisore);
         Controls.Add(barra);
 
@@ -78,11 +108,32 @@ public sealed class MainForm : Form
         _btnPdf.Click += async (_, _) => await EsportaPdfAsync();
         _categorie.SelectedIndexChanged += (_, _) => MostraCategoriaSelezionata();
         _dettagli.KeyDown += CopiaConCtrlC;
-        _dettagli.SizeChanged += (_, _) => AdattaColonne();
-        Shown += async (_, _) => await LeggiHardwareAsync();
+        _sensori.KeyDown += CopiaConCtrlC;
+        _dettagli.SizeChanged += (_, _) => AdattaColonneDettagli();
+        _avviso.LinkClicked += AvvisoLinkCliccato;
+        _timerSensori.Tick += async (_, _) => await LeggiSensoriAsync();
+
+        Shown += async (_, _) => await Task.WhenAll(LeggiHardwareAsync(), AvviaSensoriAsync());
+        FormClosed += (_, _) =>
+        {
+            _timerSensori.Stop();
+            _monitor.Dispose();
+        };
     }
 
-    // ------------------------------------------------------------------ Lettura hardware
+    private static ListView NuovaLista(ColumnHeaderStyle intestazione) => new()
+    {
+        Dock = DockStyle.Fill,
+        View = View.Details,
+        FullRowSelect = true,
+        ShowGroups = true,
+        HeaderStyle = intestazione,
+        BorderStyle = BorderStyle.None,
+        MultiSelect = true,
+        Font = new Font("Segoe UI", 9.5f),
+    };
+
+    // ------------------------------------------------------------------ Lettura hardware (informazioni fisse)
 
     private async Task LeggiHardwareAsync()
     {
@@ -117,6 +168,168 @@ public sealed class MainForm : Form
         if (messaggio != null) _stato.Text = messaggio;
     }
 
+    // ------------------------------------------------------------------ Sensori in tempo reale
+
+    private async Task AvviaSensoriAsync()
+    {
+        try
+        {
+            await Task.Run(_monitor.Open);
+            _sensoriPronti = true;
+            await LeggiSensoriAsync();
+            _timerSensori.Start();
+        }
+        catch (Exception ex)
+        {
+            _erroreSensori = ex.Message;
+            if (_pannelloSensori.Visible) MostraSensori();
+        }
+    }
+
+    private async Task LeggiSensoriAsync()
+    {
+        if (!_sensoriPronti || _letturaSensoriInCorso) return;
+        _letturaSensoriInCorso = true;
+        try
+        {
+            _ultimaFoto = await Task.Run(_monitor.Read);
+            if (_pannelloSensori.Visible) MostraSensori();
+        }
+        catch (Exception ex)
+        {
+            _erroreSensori = ex.Message;
+        }
+        finally
+        {
+            _letturaSensoriInCorso = false;
+        }
+    }
+
+    private void MostraSensori()
+    {
+        AggiornaAvviso();
+
+        var foto = _ultimaFoto;
+        if (foto == null || foto.Rows.Count == 0)
+        {
+            string messaggio = _erroreSensori != null ? "Errore: " + _erroreSensori
+                : !_sensoriPronti ? "Avvio dei sensori in corso..."
+                : "Nessun sensore disponibile";
+            _sensori.BeginUpdate();
+            _sensori.Items.Clear();
+            _sensori.Groups.Clear();
+            _sensori.Items.Add(new ListViewItem(new[] { "", messaggio, "", "", "" }));
+            _sensori.EndUpdate();
+            _chiaviMostrate = new();
+            return;
+        }
+
+        var chiavi = foto.Rows.Select(r => r.Key).ToList();
+        if (chiavi.SequenceEqual(_chiaviMostrate))
+        {
+            // Stessi sensori di prima: aggiorniamo solo i numeri (niente sfarfallio)
+            for (int i = 0; i < foto.Rows.Count; i++)
+            {
+                var r = foto.Rows[i];
+                var riga = _sensori.Items[i];
+                if (riga.SubItems[2].Text != r.Value) riga.SubItems[2].Text = r.Value;
+                if (riga.SubItems[3].Text != r.Min) riga.SubItems[3].Text = r.Min;
+                if (riga.SubItems[4].Text != r.Max) riga.SubItems[4].Text = r.Max;
+            }
+            return;
+        }
+
+        // Elenco cambiato (o prima volta): ricostruiamo tutto
+        _sensori.BeginUpdate();
+        _sensori.Items.Clear();
+        _sensori.Groups.Clear();
+        var gruppi = new Dictionary<string, ListViewGroup>();
+        foreach (var r in foto.Rows)
+        {
+            if (!gruppi.TryGetValue(r.Hardware, out var g))
+            {
+                g = new ListViewGroup(r.Hardware);
+                gruppi[r.Hardware] = g;
+                _sensori.Groups.Add(g);
+            }
+            _sensori.Items.Add(new ListViewItem(new[] { r.Category, r.Name, r.Value, r.Min, r.Max }) { Group = g });
+        }
+        _sensori.EndUpdate();
+        _chiaviMostrate = chiavi;
+    }
+
+    /// <summary>Mostra il riquadro giallo se mancano i permessi o il driver PawnIO.</summary>
+    private void AggiornaAvviso()
+    {
+        bool admin = SensorMonitor.IsAdministrator();
+        bool pawnIo = SensorMonitor.IsPawnIoInstalled();
+        if (admin && pawnIo)
+        {
+            _avviso.Visible = false;
+            return;
+        }
+
+        var testo = new StringBuilder();
+        var link = new List<(int Inizio, int Lunghezza, string Azione)>();
+
+        void Aggiungi(string s) => testo.Append(s);
+        void AggiungiLink(string s, string azione)
+        {
+            link.Add((testo.Length, s.Length, azione));
+            testo.Append(s);
+        }
+
+        if (!admin)
+        {
+            Aggiungi("CubeWatch non è avviato come amministratore: alcuni sensori (CPU, scheda madre, dischi) potrebbero mancare. ");
+            AggiungiLink("Riavvia come amministratore", "admin");
+            Aggiungi("\n");
+        }
+        if (!pawnIo)
+        {
+            Aggiungi("Per temperature, ventole e tensioni di CPU e scheda madre serve il driver gratuito PawnIO: ");
+            AggiungiLink("scaricalo da " + LinkPawnIo, "pawnio");
+            Aggiungi(", installalo e riavvia CubeWatch.");
+        }
+
+        string nuovoTesto = testo.ToString();
+        if (_avviso.Text != nuovoTesto)
+        {
+            _avviso.Text = nuovoTesto;
+            _avviso.Links.Clear();
+            foreach (var (inizio, lunghezza, azione) in link)
+                _avviso.Links.Add(inizio, lunghezza, azione);
+        }
+        _avviso.Visible = true;
+    }
+
+    private void AvvisoLinkCliccato(object? sender, LinkLabelLinkClickedEventArgs e)
+    {
+        switch (e.Link?.LinkData as string)
+        {
+            case "admin":
+                RiavviaComeAmministratore();
+                break;
+            case "pawnio":
+                try { Process.Start(new ProcessStartInfo(LinkPawnIo) { UseShellExecute = true }); }
+                catch { /* nessun browser disponibile */ }
+                break;
+        }
+    }
+
+    private void RiavviaComeAmministratore()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" });
+            Close();
+        }
+        catch (Win32Exception)
+        {
+            // L'utente ha risposto "No" alla richiesta di Windows: restiamo aperti
+        }
+    }
+
     // ------------------------------------------------------------------ Elenco categorie e dettagli
 
     private void RiempiElencoCategorie()
@@ -127,6 +340,7 @@ public sealed class MainForm : Form
         _categorie.BeginUpdate();
         _categorie.Items.Clear();
         _categorie.Items.Add(NomeRiepilogo);
+        _categorie.Items.Add(NomeSensori);
         foreach (var s in _report.Sections) _categorie.Items.Add(s.Name);
         _categorie.EndUpdate();
 
@@ -137,7 +351,20 @@ public sealed class MainForm : Form
 
     private void MostraCategoriaSelezionata()
     {
-        if (_report == null || _categorie.SelectedItem is not string nome) return;
+        if (_categorie.SelectedItem is not string nome) return;
+
+        if (nome == NomeSensori)
+        {
+            _dettagli.Visible = false;
+            _pannelloSensori.Visible = true;
+            _chiaviMostrate = new(); // forza il ridisegno completo
+            MostraSensori();
+            return;
+        }
+
+        _pannelloSensori.Visible = false;
+        _dettagli.Visible = true;
+        if (_report == null) return;
 
         _dettagli.BeginUpdate();
         _dettagli.Items.Clear();
@@ -177,7 +404,7 @@ public sealed class MainForm : Form
         }
 
         _dettagli.EndUpdate();
-        AdattaColonne();
+        AdattaColonneDettagli();
     }
 
     private void AggiungiRiga(ListViewGroup gruppo, Prop p)
@@ -188,7 +415,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Fa in modo che la colonna dei valori occupi tutto lo spazio rimasto.</summary>
-    private void AdattaColonne()
+    private void AdattaColonneDettagli()
     {
         if (_dettagli.Columns.Count < 2) return;
         int larghezza = _dettagli.ClientSize.Width - _dettagli.Columns[0].Width - 4;
@@ -198,11 +425,14 @@ public sealed class MainForm : Form
     /// <summary>Ctrl+C copia le righe selezionate negli appunti, per poterle incollare altrove.</summary>
     private void CopiaConCtrlC(object? sender, KeyEventArgs e)
     {
-        if (!(e.Control && e.KeyCode == Keys.C) || _dettagli.SelectedItems.Count == 0) return;
+        if (sender is not ListView lista || !(e.Control && e.KeyCode == Keys.C) || lista.SelectedItems.Count == 0) return;
 
         var sb = new StringBuilder();
-        foreach (ListViewItem riga in _dettagli.SelectedItems)
-            sb.AppendLine($"{riga.Text}: {riga.SubItems[1].Text}");
+        foreach (ListViewItem riga in lista.SelectedItems)
+        {
+            var celle = riga.SubItems.Cast<ListViewItem.ListViewSubItem>().Select(s => s.Text).Where(t => t.Length > 0);
+            sb.AppendLine(string.Join("\t", celle));
+        }
         try { Clipboard.SetText(sb.ToString()); } catch { /* appunti occupati: pazienza */ }
         e.Handled = true;
     }
@@ -225,10 +455,11 @@ public sealed class MainForm : Form
 
         string percorso = finestra.FileName;
         var report = _report;
+        var sensori = _ultimaFoto;
         ImpostaOccupato(true, "Creazione del PDF in corso...");
         try
         {
-            await Task.Run(() => PdfExporter.Export(report, percorso));
+            await Task.Run(() => PdfExporter.Export(report, percorso, sensori));
             _stato.Text = "PDF salvato";
 
             var risposta = MessageBox.Show(this, $"Rapporto salvato in:\n{percorso}\n\nVuoi aprirlo adesso?",
