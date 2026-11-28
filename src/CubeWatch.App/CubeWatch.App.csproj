@@ -9,6 +9,7 @@
     <AssemblyName>CubeWatch</AssemblyName>
     <RootNamespace>CubeWatch.App</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationIcon>cubewatch.ico</ApplicationIcon>
     <!-- Permette di compilare il programma Windows anche da Linux -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
 

@@ -47,6 +47,9 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
 
+        // Usa come icona della finestra la stessa icona incorporata nell'exe
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { /* resta l'icona standard */ }
+
         _dettagli.Columns.Add("Proprietà", 260);
         _dettagli.Columns.Add("Valore", 600);
 
