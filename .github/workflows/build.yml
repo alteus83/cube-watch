@@ -5,18 +5,43 @@ on:
   push:
   workflow_dispatch:
 
+# Serve per poter pubblicare le "Release" (le versioni scaricabili)
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Numero di versione: 1.0.<numero della compilazione>, cresce da solo ogni volta
+      VERSIONE: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
       - name: Crea CubeWatch.exe
-        run: dotnet publish src/CubeWatch.App -c Release -o publish
-      - name: Rendi scaricabile l'exe
+        run: dotnet publish src/CubeWatch.App -c Release -o publish -p:Version=${{ env.VERSIONE }}
+
+      - name: Rendi scaricabile l'exe (zip nella pagina della compilazione)
         uses: actions/upload-artifact@v4
         with:
           name: CubeWatch-exe
           path: publish/CubeWatch.exe
+
+      - name: Pubblica la nuova versione (Release usata dall'aggiornamento automatico)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGGIO: ${{ github.event.head_commit.message }}
+        run: |
+          $titolo = ($env:MESSAGGIO -split "`n")[0].Trim()
+          if (-not $titolo) { $titolo = "Nuova versione" }
+          Set-Content -Path note.txt -Value $titolo -Encoding utf8
+          gh release create "v$env:VERSIONE" publish/CubeWatch.exe `
+            --repo "${{ github.repository }}" `
+            --title "CubeWatch $env:VERSIONE" `
+            --notes-file note.txt `
+            --target "$env:GITHUB_SHA" `
+            --latest

@@ -5,10 +5,16 @@ scheda video, monitor, dischi, rete, audio, USB, stampanti, batteria) e li espor
 
 ## Come ottenere il programma (CubeWatch.exe)
 
-1. Vai su GitHub, nella pagina del progetto, scheda **Actions**.
-2. Apri l'esecuzione più recente di **Compila CubeWatch** (deve avere la spunta verde).
-3. In fondo alla pagina, sezione **Artifacts**, scarica **CubeWatch-exe** (è uno zip).
-4. Estrai lo zip e fai doppio clic su `CubeWatch.exe`. Non serve installare nulla.
+1. Su GitHub, nella pagina del progetto, apri **Releases** (colonna di destra).
+2. Nell'ultima versione scarica **CubeWatch.exe** e fai doppio clic. Non serve installare nulla.
+
+## Aggiornamenti automatici
+
+A ogni avvio CubeWatch controlla se su GitHub c'è una versione più nuova e, se c'è,
+chiede se aggiornare: scarica il nuovo exe, si chiude e si riapre già aggiornato.
+Si può controllare anche a mano con il pulsante **Controlla aggiornamenti**.
+Ogni modifica salvata su GitHub crea da sola una nuova versione (1.0.N).
+Funziona solo se il repository è **pubblico**.
 
 ## Come si usa
 

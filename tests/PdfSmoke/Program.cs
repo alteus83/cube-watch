@@ -2,6 +2,14 @@ using CubeWatch.Core;
 
 // Prova di verifica: crea un rapporto con dati inventati e lo salva in PDF.
 // Serve per controllare l'esportazione anche su un computer senza Windows.
+// Con "--aggiornamenti" prova invece il controllo delle nuove versioni su GitHub
+if (args.Length > 0 && args[0] == "--aggiornamenti")
+{
+    var trovata = await UpdateChecker.CheckAsync(new Version(0, 0, 1));
+    Console.WriteLine(trovata == null ? "Nessun aggiornamento trovato" : $"Trovata {trovata.Version}: {trovata.DownloadUrl} - {trovata.Notes}");
+    return;
+}
+
 var percorso = args.Length > 0 ? args[0] : "prova.pdf";
 
 var report = new HardwareReport { GeneratedAt = DateTime.Now, MachineName = "PC-DI-PROVA" };

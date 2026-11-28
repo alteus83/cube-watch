@@ -44,6 +44,7 @@ public sealed class MainForm : Form
 
     private readonly ToolStripButton _btnAggiorna = new("Aggiorna") { DisplayStyle = ToolStripItemDisplayStyle.Text };
     private readonly ToolStripButton _btnPdf = new("Esporta PDF...") { DisplayStyle = ToolStripItemDisplayStyle.Text, Enabled = false };
+    private readonly ToolStripButton _btnAggiornamenti = new("Controlla aggiornamenti") { DisplayStyle = ToolStripItemDisplayStyle.Text };
     private readonly ToolStripLabel _stato = new("Pronto");
 
     private readonly SensorMonitor _monitor = new();
@@ -60,7 +61,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "CubeWatch - Informazioni sull'hardware";
+        Text = $"CubeWatch {UpdateChecker.CurrentVersion} - Informazioni sull'hardware";
         Size = new Size(1150, 720);
         MinimumSize = new Size(800, 480);
         StartPosition = FormStartPosition.CenterScreen;
@@ -98,6 +99,7 @@ public sealed class MainForm : Form
         var barra = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 4, 6, 4) };
         barra.Items.Add(_btnAggiorna);
         barra.Items.Add(_btnPdf);
+        barra.Items.Add(_btnAggiornamenti);
         barra.Items.Add(new ToolStripSeparator());
         barra.Items.Add(_stato);
 
@@ -106,6 +108,7 @@ public sealed class MainForm : Form
 
         _btnAggiorna.Click += async (_, _) => await LeggiHardwareAsync();
         _btnPdf.Click += async (_, _) => await EsportaPdfAsync();
+        _btnAggiornamenti.Click += async (_, _) => await ControllaAggiornamentiAsync(silenzioso: false);
         _categorie.SelectedIndexChanged += (_, _) => MostraCategoriaSelezionata();
         _dettagli.KeyDown += CopiaConCtrlC;
         _sensori.KeyDown += CopiaConCtrlC;
@@ -117,7 +120,12 @@ public sealed class MainForm : Form
         // la sua dimensione definitiva, altrimenti Windows la ignora. Tiene conto dello zoom dello schermo.
         Load += (_, _) => _divisore.SplitterDistance = (int)(270 * DeviceDpi / 96f);
 
-        Shown += async (_, _) => await Task.WhenAll(LeggiHardwareAsync(), AvviaSensoriAsync());
+        Shown += async (_, _) =>
+        {
+            // Prima si controlla se c'è un aggiornamento: se l'utente accetta, il programma si riavvia subito
+            if (await ControllaAggiornamentiAsync(silenzioso: true)) return;
+            await Task.WhenAll(LeggiHardwareAsync(), AvviaSensoriAsync());
+        };
         FormClosed += (_, _) =>
         {
             _timerSensori.Stop();
@@ -136,6 +144,33 @@ public sealed class MainForm : Form
         MultiSelect = true,
         Font = new Font("Segoe UI", 9.5f),
     };
+
+    // ------------------------------------------------------------------ Aggiornamenti
+
+    private bool _controlloAggiornamentiInCorso;
+
+    /// <summary>Restituisce true se il programma si sta chiudendo per installare l'aggiornamento.</summary>
+    private async Task<bool> ControllaAggiornamentiAsync(bool silenzioso)
+    {
+        if (_controlloAggiornamentiInCorso) return false;
+        _controlloAggiornamentiInCorso = true;
+        _btnAggiornamenti.Enabled = false;
+        string statoPrecedente = _stato.Text;
+        _stato.Text = "Controllo aggiornamenti...";
+        try
+        {
+            return await Updater.CheckAndAskAsync(this, silenzioso);
+        }
+        finally
+        {
+            _controlloAggiornamentiInCorso = false;
+            if (!IsDisposed)
+            {
+                _btnAggiornamenti.Enabled = true;
+                if (_stato.Text == "Controllo aggiornamenti...") _stato.Text = statoPrecedente;
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ Lettura hardware (informazioni fisse)
 
