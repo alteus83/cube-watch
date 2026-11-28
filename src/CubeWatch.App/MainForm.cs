@@ -54,6 +54,7 @@ public sealed class MainForm : Form
     private bool _letturaSensoriInCorso;
     private string? _erroreSensori;
 
+    private readonly SplitContainer _divisore;
     private HardwareReport? _report;
     private bool _occupato;
 
@@ -83,17 +84,16 @@ public sealed class MainForm : Form
         _pannelloSensori.Controls.Add(_sensori);
         _pannelloSensori.Controls.Add(_avviso);
 
-        var divisore = new SplitContainer
+        _divisore = new SplitContainer
         {
             Dock = DockStyle.Fill,
             FixedPanel = FixedPanel.Panel1,
             SplitterWidth = 5,
             Panel1MinSize = 160,
         };
-        divisore.Panel1.Controls.Add(_categorie);
-        divisore.Panel2.Controls.Add(_dettagli);
-        divisore.Panel2.Controls.Add(_pannelloSensori);
-        divisore.SplitterDistance = 250;
+        _divisore.Panel1.Controls.Add(_categorie);
+        _divisore.Panel2.Controls.Add(_dettagli);
+        _divisore.Panel2.Controls.Add(_pannelloSensori);
 
         var barra = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 4, 6, 4) };
         barra.Items.Add(_btnAggiorna);
@@ -101,7 +101,7 @@ public sealed class MainForm : Form
         barra.Items.Add(new ToolStripSeparator());
         barra.Items.Add(_stato);
 
-        Controls.Add(divisore);
+        Controls.Add(_divisore);
         Controls.Add(barra);
 
         _btnAggiorna.Click += async (_, _) => await LeggiHardwareAsync();
@@ -112,6 +112,10 @@ public sealed class MainForm : Form
         _dettagli.SizeChanged += (_, _) => AdattaColonneDettagli();
         _avviso.LinkClicked += AvvisoLinkCliccato;
         _timerSensori.Tick += async (_, _) => await LeggiSensoriAsync();
+
+        // La larghezza della colonna di sinistra va impostata quando la finestra ha già
+        // la sua dimensione definitiva, altrimenti Windows la ignora. Tiene conto dello zoom dello schermo.
+        Load += (_, _) => _divisore.SplitterDistance = (int)(270 * DeviceDpi / 96f);
 
         Shown += async (_, _) => await Task.WhenAll(LeggiHardwareAsync(), AvviaSensoriAsync());
         FormClosed += (_, _) =>
@@ -150,7 +154,7 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             _stato.Text = "Errore nella lettura";
-            MessageBox.Show(this, "Non è stato possibile leggere l'hardware:\n\n" + ex.Message,
+            MessageBox.Show(this, "Non è stato possibile leggere l'hardware:\n\n" + DescriviErrore(ex),
                 "CubeWatch", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
@@ -181,7 +185,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _erroreSensori = ex.Message;
+            _erroreSensori = DescriviErrore(ex);
             if (_pannelloSensori.Visible) MostraSensori();
         }
     }
@@ -197,7 +201,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _erroreSensori = ex.Message;
+            _erroreSensori = DescriviErrore(ex);
         }
         finally
         {
@@ -470,12 +474,21 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             _stato.Text = "Errore nella creazione del PDF";
-            MessageBox.Show(this, "Non è stato possibile creare il PDF:\n\n" + ex.Message,
+            MessageBox.Show(this, "Non è stato possibile creare il PDF:\n\n" + DescriviErrore(ex),
                 "CubeWatch", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
             ImpostaOccupato(false, null);
         }
+    }
+
+    /// <summary>Testo dell'errore con tutti i dettagli utili (anche gli errori "interni").</summary>
+    private static string DescriviErrore(Exception ex)
+    {
+        var sb = new StringBuilder();
+        for (Exception? e = ex; e != null; e = e.InnerException)
+            sb.AppendLine($"{e.GetType().Name}: {e.Message}");
+        return sb.ToString().Trim();
     }
 }

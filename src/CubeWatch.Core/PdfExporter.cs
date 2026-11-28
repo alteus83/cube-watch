@@ -17,7 +17,9 @@ public static class PdfExporter
         // Licenza gratuita "Community" di QuestPDF (uso personale / piccole realtà)
         QuestPDF.Settings.License = LicenseType.Community;
 
-        Document.Create(documento =>
+        // Il PDF viene creato prima in memoria e scritto su disco solo se è completo:
+        // così, in caso di errore, non resta un file vuoto.
+        byte[] contenuto = Document.Create(documento =>
         {
             documento.Page(pagina =>
             {
@@ -90,7 +92,11 @@ public static class PdfExporter
                     t.TotalPages();
                 });
             });
-        }).GeneratePdf(percorsoFile);
+        }).GeneratePdf();
+
+        if (contenuto.Length == 0)
+            throw new InvalidOperationException("Il PDF generato è vuoto.");
+        File.WriteAllBytes(percorsoFile, contenuto);
     }
 
     private static void IntestazioneSezione(IContainer c, string titolo)
