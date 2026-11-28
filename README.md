@@ -20,6 +20,8 @@ Funziona solo se il repository è **pubblico**.
 
 - All'avvio legge l'hardware da solo.
 - A sinistra scegli la categoria, a destra vedi i dettagli. Ctrl+C copia le righe selezionate.
+- **Cerca** (in alto, oppure Ctrl+F): mostra solo le righe che contengono il testo scritto,
+  in tutte le categorie e nei sensori (aggiornati in tempo reale). Esc annulla la ricerca.
 - **Aggiorna** rilegge tutto. **Esporta PDF...** salva il rapporto completo (con i valori dei sensori).
 - **Sensori in tempo reale**: temperature, carico, frequenze, consumi, ventole, tensioni,
   aggiornati ogni secondo, con minimo e massimo da quando il programma è aperto.

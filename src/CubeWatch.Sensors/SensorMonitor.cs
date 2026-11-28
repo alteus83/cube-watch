@@ -198,6 +198,8 @@ public sealed class SensorMonitor : IDisposable
         {
             if (s.Value is not float v || float.IsNaN(v) || float.IsInfinity(v)) continue;
             string tipo = s.SensorType.ToString();
+            // I timing "3DS" valgono solo per moduli server particolari: se sono zero non li mostriamo
+            if (tipo == "Timing" && v == 0 && s.Name.Contains("3DS", StringComparison.OrdinalIgnoreCase)) continue;
             foto.Rows.Add(new SensorRow(
                 s.Identifier.ToString(),
                 hardware,

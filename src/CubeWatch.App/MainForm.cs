@@ -72,6 +72,11 @@ public sealed class MainForm : Form
     private HardwareReport? _report;
     private bool _occupato;
 
+    // Ricerca
+    private readonly ToolStripTextBox _cerca = new() { AutoSize = false, Width = 260 };
+    private string _filtro = "";
+    private readonly List<(ListViewItem Riga, string Chiave)> _sensoriTrovati = new();
+
     public MainForm()
     {
         Text = $"CubeWatch {UpdateChecker.CurrentVersion} - Informazioni sull'hardware";
@@ -116,6 +121,10 @@ public sealed class MainForm : Form
         barra.Items.Add(_btnPdf);
         barra.Items.Add(_btnAggiornamenti);
         barra.Items.Add(new ToolStripSeparator());
+        barra.Items.Add(new ToolStripLabel("Cerca:"));
+        barra.Items.Add(_cerca);
+        _cerca.TextBox.PlaceholderText = "es. temperatura, PCIe, ASUS (Ctrl+F)";
+        barra.Items.Add(new ToolStripSeparator());
         barra.Items.Add(_stato);
 
         Controls.Add(_divisore);
@@ -125,6 +134,33 @@ public sealed class MainForm : Form
         _btnPdf.Click += async (_, _) => await EsportaPdfAsync();
         _btnAggiornamenti.Click += async (_, _) => await ControllaAggiornamentiAsync(silenzioso: false);
         _categorie.SelectedIndexChanged += (_, _) => MostraCategoriaSelezionata();
+        // Cliccando una categoria si esce dalla ricerca
+        _categorie.Click += (_, _) => { if (_filtro.Length > 0) _cerca.Text = ""; };
+
+        _cerca.TextChanged += (_, _) =>
+        {
+            _filtro = _cerca.Text.Trim();
+            if (_filtro.Length == 0) _stato.Text = "Pronto";
+            MostraCategoriaSelezionata();
+        };
+        _cerca.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                _cerca.Text = "";
+                e.SuppressKeyPress = true;
+            }
+        };
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.Control && e.KeyCode == Keys.F)
+            {
+                _cerca.Focus();
+                _cerca.SelectAll();
+                e.SuppressKeyPress = true;
+            }
+        };
         _dettagli.KeyDown += CopiaConCtrlC;
         _sensori.KeyDown += CopiaConCtrlC;
         _sensori.SelectedIndexChanged += (_, _) => AggiornaGrafico(coloraRighe: true);
@@ -249,6 +285,7 @@ public sealed class MainForm : Form
         {
             _ultimaFoto = await Task.Run(_monitor.Read);
             RegistraStorico(_ultimaFoto);
+            if (_filtro.Length > 0) AggiornaSensoriTrovati(_ultimaFoto);
             if (_pannelloSensori.Visible) MostraSensori();
         }
         catch (Exception ex)
@@ -459,8 +496,103 @@ public sealed class MainForm : Form
         MostraCategoriaSelezionata();
     }
 
+    // ------------------------------------------------------------------ Ricerca
+
+    private bool Contiene(string? testo) =>
+        testo != null && testo.Contains(_filtro, StringComparison.CurrentCultureIgnoreCase);
+
+    private static string TestoSensore(SensorRow r) => $"{r.Value}     (min {r.Min}, max {r.Max})";
+
+    /// <summary>Mostra solo le righe (di tutte le categorie e dei sensori) che contengono il testo cercato.</summary>
+    private void MostraRisultatiRicerca()
+    {
+        _pannelloSensori.Visible = false;
+        _dettagli.Visible = true;
+
+        _dettagli.BeginUpdate();
+        _dettagli.Items.Clear();
+        _dettagli.Groups.Clear();
+        _sensoriTrovati.Clear();
+        int trovati = 0;
+
+        if (_report != null)
+        {
+            var riepilogo = _report.Summary.Where(p => Contiene(p.Label) || Contiene(p.Value)).ToList();
+            if (riepilogo.Count > 0)
+            {
+                var g = new ListViewGroup("Riepilogo");
+                _dettagli.Groups.Add(g);
+                foreach (var p in riepilogo) { AggiungiRiga(g, p); trovati++; }
+            }
+
+            foreach (var sezione in _report.Sections)
+            {
+                foreach (var voce in sezione.Entries)
+                {
+                    // Se il nome del dispositivo corrisponde, mostriamo tutte le sue righe
+                    bool titolo = Contiene(voce.Title);
+                    var righe = voce.Props.Where(p => titolo || Contiene(p.Label) || Contiene(p.Value)).ToList();
+                    if (righe.Count == 0) continue;
+                    var g = new ListViewGroup($"{sezione.Name}  ›  {voce.Title}");
+                    _dettagli.Groups.Add(g);
+                    foreach (var p in righe) { AggiungiRiga(g, p); trovati++; }
+                }
+            }
+        }
+
+        if (_ultimaFoto != null)
+        {
+            foreach (var gruppo in _ultimaFoto.Rows.GroupBy(r => r.Hardware))
+            {
+                bool componente = Contiene(gruppo.Key);
+                var righe = gruppo.Where(r => componente || Contiene(r.Name) || Contiene(r.Category)).ToList();
+                if (righe.Count == 0) continue;
+                var g = new ListViewGroup($"Sensori  ›  {gruppo.Key}");
+                _dettagli.Groups.Add(g);
+                foreach (var r in righe)
+                {
+                    var riga = new ListViewItem($"{r.Category}: {r.Name}") { Group = g };
+                    riga.SubItems.Add(TestoSensore(r));
+                    _dettagli.Items.Add(riga);
+                    _sensoriTrovati.Add((riga, r.Key));
+                    trovati++;
+                }
+            }
+        }
+
+        if (trovati == 0)
+        {
+            var g = new ListViewGroup("Nessun risultato");
+            _dettagli.Groups.Add(g);
+            AggiungiRiga(g, new Prop($"Nessuna riga contiene \"{_filtro}\"", "Prova con un'altra parola, oppure premi Esc"));
+        }
+
+        _dettagli.EndUpdate();
+        AdattaColonneDettagli();
+        _stato.Text = trovati == 1 ? "1 risultato" : $"{trovati} risultati";
+    }
+
+    /// <summary>Durante una ricerca, aggiorna ogni secondo i valori dei sensori trovati.</summary>
+    private void AggiornaSensoriTrovati(SensorSnapshot foto)
+    {
+        if (_sensoriTrovati.Count == 0) return;
+        var perChiave = foto.Rows.GroupBy(r => r.Key).ToDictionary(g => g.Key, g => g.First());
+        foreach (var (riga, chiave) in _sensoriTrovati)
+        {
+            if (!perChiave.TryGetValue(chiave, out var r)) continue;
+            string testo = TestoSensore(r);
+            if (riga.SubItems[1].Text != testo) riga.SubItems[1].Text = testo;
+        }
+    }
+
     private void MostraCategoriaSelezionata()
     {
+        if (_filtro.Length > 0)
+        {
+            MostraRisultatiRicerca();
+            return;
+        }
+
         if (_categorie.SelectedItem is not string nome) return;
 
         if (nome == NomeSensori)
