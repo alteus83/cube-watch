@@ -1,0 +1,22 @@
+name: Compila CubeWatch
+
+# Si avvia a ogni salvataggio (push) e anche a mano dalla scheda "Actions" di GitHub
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Crea CubeWatch.exe
+        run: dotnet publish src/CubeWatch.App -c Release -o publish
+      - name: Rendi scaricabile l'exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: CubeWatch-exe
+          path: publish/CubeWatch.exe
