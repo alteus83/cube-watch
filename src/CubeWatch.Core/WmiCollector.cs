@@ -317,6 +317,8 @@ public static class WmiCollector
     private static List<DeviceEntry> SchedaVideo(RiepilogoDati r)
     {
         var lista = new List<DeviceEntry>();
+        var nvidia = GpuDetails.LeggiNvidia(); // dati extra NVIDIA (vuoto se non ci sono schede NVIDIA)
+
         foreach (var g in Wmi.Query("SELECT * FROM Win32_VideoController"))
         {
             string nome = Wmi.Str(g, "Name") ?? "Scheda video";
@@ -339,8 +341,23 @@ public static class WmiCollector
              .Add("Risoluzione attuale", risoluzione)
              .Add("Frequenza di aggiornamento", Wmi.Num(g, "CurrentRefreshRate") is { } hz && hz > 0 ? Fmt.Num(hz) + " Hz" : null)
              .Add("Profondità colore", Wmi.Num(g, "CurrentBitsPerPixel") is { } bpp && bpp > 0 ? Fmt.Num(bpp) + " bit" : null)
-             .Add("Stato", Wmi.Str(g, "Status"))
-             .Add("ID dispositivo", Wmi.Str(g, "PNPDeviceID"));
+             .Add("Stato", Wmi.Str(g, "Status"));
+
+            string? pnp = Wmi.Str(g, "PNPDeviceID");
+            GpuDetails.AggiungiIdPci(e, pnp);
+            GpuDetails.AggiungiPcie(e, pnp);
+
+            bool eNvidia = pnp != null && pnp.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase);
+            if (!nvidia.TryGetValue(nome, out var extra) && eNvidia && nvidia.Count == 1)
+                extra = nvidia.Values.First(); // nomi leggermente diversi, ma c'è una sola scheda NVIDIA
+            if (extra != null)
+                foreach (var p in extra) e.Add(p.Label, p.Value);
+            if (!e.Props.Any(p => p.Label.StartsWith("Versione BIOS")))
+                e.Add("Versione BIOS (VBIOS)", GpuDetails.BiosDalRegistro(nome));
+            if (eNvidia && extra == null)
+                e.Add("Dettagli NVIDIA", "Non disponibili: la libreria NVML dei driver NVIDIA non risponde.");
+
+            e.Add("ID dispositivo", pnp);
             lista.Add(e);
 
             r.Gpu.Add(vramTesto != null ? $"{nome} ({vramTesto})" : nome);

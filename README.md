@@ -23,6 +23,12 @@ Funziona solo se il repository è **pubblico**.
 - **Aggiorna** rilegge tutto. **Esporta PDF...** salva il rapporto completo (con i valori dei sensori).
 - **Sensori in tempo reale**: temperature, carico, frequenze, consumi, ventole, tensioni,
   aggiornati ogni secondo, con minimo e massimo da quando il programma è aperto.
+  Seleziona uno o più sensori (Ctrl+clic, massimo 6) per vederne il **grafico** degli ultimi 10 minuti.
+- **Scheda video**: oltre ai dati base mostra collegamento PCIe (attuale e massimo), produttore della
+  scheda, versione BIOS e, per NVIDIA, architettura, CUDA core, bus di memoria, frequenze massime e consumo massimo.
+- **Timing della RAM** (tra i sensori, con PawnIO): tAA/CL, tRCD, tRP, tRAS... in nanosecondi e in cicli
+  alla velocità attuale. Sono i valori scritti nel chip SPD del banco (profilo JEDEC), che possono
+  differire da quelli applicati con XMP/EXPO.
 
 ## Per vedere tutti i sensori
 

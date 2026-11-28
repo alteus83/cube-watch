@@ -15,6 +15,12 @@ public sealed class SensorMonitor : IDisposable
     private readonly object _lock = new();
     private Computer? _pc;
 
+    /// <summary>
+    /// Velocità della RAM in MT/s (es. 6000), letta all'avvio.
+    /// Serve per convertire i timing da nanosecondi a cicli di clock, come li mostra CPU-Z.
+    /// </summary>
+    public static double? VelocitaRamMtps { get; private set; }
+
     /// <summary>Avvia la lettura dei sensori. Può richiedere qualche secondo.</summary>
     public void Open()
     {
@@ -32,9 +38,11 @@ public sealed class SensorMonitor : IDisposable
                 IsNetworkEnabled = true,
                 IsBatteryEnabled = true,
                 IsPsuEnabled = true,
+                IsPowerMonitorEnabled = true,
             };
             pc.Open();
             _pc = pc;
+            VelocitaRamMtps = LeggiVelocitaRam();
         }
     }
 
@@ -73,6 +81,22 @@ public sealed class SensorMonitor : IDisposable
             try { _pc?.Close(); } catch { /* chiusura: ignoriamo eventuali errori */ }
             _pc = null;
         }
+    }
+
+    private static double? LeggiVelocitaRam()
+    {
+        try
+        {
+            using var s = new System.Management.ManagementObjectSearcher(
+                "SELECT ConfiguredClockSpeed, Speed FROM Win32_PhysicalMemory");
+            foreach (var o in s.Get())
+            {
+                double v = Convert.ToDouble(o["ConfiguredClockSpeed"] ?? o["Speed"] ?? 0);
+                if (v > 0) return v;
+            }
+        }
+        catch { }
+        return null;
     }
 
     // ------------------------------------------------------------------ Controlli utili
@@ -153,6 +177,7 @@ public sealed class SensorMonitor : IDisposable
         ("Noise", "Rumore"),
         ("Humidity", "Umidità"),
         ("Conductivity", "Conducibilità"),
+        ("Timing", "Timing RAM"),
     };
 
     private static int OrdineCategoria(string tipo)
@@ -178,18 +203,21 @@ public sealed class SensorMonitor : IDisposable
                 hardware,
                 NomeCategoria(tipo),
                 s.Name,
-                Formatta(tipo, v),
-                Formatta(tipo, s.Min),
-                Formatta(tipo, s.Max)));
+                Formatta(tipo, v, s.Name),
+                Formatta(tipo, s.Min, s.Name),
+                Formatta(tipo, s.Max, s.Name),
+                v,
+                tipo));
         }
     }
 
     /// <summary>Scrive il valore con l'unità di misura giusta per il tipo di sensore.</summary>
-    public static string Formatta(string tipo, float? valore)
+    public static string Formatta(string tipo, float? valore, string nomeSensore = "")
     {
         if (valore is not float v || float.IsNaN(v) || float.IsInfinity(v)) return "";
         return tipo switch
         {
+            "Timing" => FormattaTiming(v, nomeSensore),
             "Temperature" => Fmt.Num(v, 1) + " °C",
             "Load" or "Control" or "Level" or "Humidity" => Fmt.Num(v, 1) + " %",
             "Clock" => Fmt.Num(v, 0) + " MHz",
@@ -209,5 +237,20 @@ public sealed class SensorMonitor : IDisposable
             "Conductivity" => Fmt.Num(v, 1) + " µS/cm",
             _ => Fmt.Num(v, 2),
         };
+    }
+
+    /// <summary>
+    /// I timing della RAM arrivano in nanosecondi. Li convertiamo anche in cicli di clock
+    /// alla velocità attuale (il numero che mostra CPU-Z, es. "CL 40"), con l'arrotondamento dello standard JEDEC.
+    /// </summary>
+    private static string FormattaTiming(float ns, string nome)
+    {
+        string testo = Fmt.Num(ns, 3) + " ns";
+        // tCKAVG è la durata di un ciclo stesso: non ha senso convertirlo in cicli
+        if (VelocitaRamMtps is not > 0 || nome.StartsWith("tCK", StringComparison.OrdinalIgnoreCase) || ns <= 0)
+            return testo;
+        double tCk = 2000.0 / VelocitaRamMtps.Value; // durata di un ciclo in ns (DDR: 2 trasferimenti per ciclo)
+        int cicli = (int)Math.Ceiling(ns / tCk - 0.025);
+        return $"{testo} ({cicli} cicli)";
     }
 }

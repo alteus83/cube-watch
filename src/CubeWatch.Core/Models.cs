@@ -54,7 +54,9 @@ public sealed record SensorRow(
     string Name,      // nome del sensore
     string Value,     // valore attuale
     string Min,       // minimo da quando il programma è aperto
-    string Max);      // massimo da quando il programma è aperto
+    string Max,       // massimo da quando il programma è aperto
+    float? Raw = null,     // valore numerico (per i grafici)
+    string Type = "");     // tipo di sensore originale (Temperature, Load...), per l'unità di misura
 
 /// <summary>Una "fotografia" di tutti i sensori in un certo istante.</summary>
 public sealed class SensorSnapshot

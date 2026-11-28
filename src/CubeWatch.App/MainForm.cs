@@ -51,6 +51,19 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timerSensori = new() { Interval = 1000 };
     private SensorSnapshot? _ultimaFoto;
     private List<string> _chiaviMostrate = new();
+
+    // Grafico dei sensori e storico degli ultimi minuti (per ogni sensore)
+    private readonly SensorChart _grafico = new() { Dock = DockStyle.Fill };
+    private readonly SplitContainer _divisoreSensori = new()
+    {
+        Dock = DockStyle.Fill,
+        Orientation = Orientation.Horizontal,
+        FixedPanel = FixedPanel.Panel2,
+        SplitterWidth = 5,
+    };
+    private bool _divisoreSensoriImpostato;
+    private static readonly TimeSpan DurataStorico = TimeSpan.FromMinutes(10);
+    private readonly Dictionary<string, List<(DateTime Ora, float Valore)>> _storico = new();
     private bool _sensoriPronti;
     private bool _letturaSensoriInCorso;
     private string? _erroreSensori;
@@ -82,7 +95,9 @@ public sealed class MainForm : Form
         _sensori.Columns.Add("Massimo", 120, HorizontalAlignment.Right);
 
         // Ordine: prima ciò che riempie, poi ciò che sta in alto
-        _pannelloSensori.Controls.Add(_sensori);
+        _divisoreSensori.Panel1.Controls.Add(_sensori);
+        _divisoreSensori.Panel2.Controls.Add(_grafico);
+        _pannelloSensori.Controls.Add(_divisoreSensori);
         _pannelloSensori.Controls.Add(_avviso);
 
         _divisore = new SplitContainer
@@ -112,6 +127,7 @@ public sealed class MainForm : Form
         _categorie.SelectedIndexChanged += (_, _) => MostraCategoriaSelezionata();
         _dettagli.KeyDown += CopiaConCtrlC;
         _sensori.KeyDown += CopiaConCtrlC;
+        _sensori.SelectedIndexChanged += (_, _) => AggiornaGrafico(coloraRighe: true);
         _dettagli.SizeChanged += (_, _) => AdattaColonneDettagli();
         _avviso.LinkClicked += AvvisoLinkCliccato;
         _timerSensori.Tick += async (_, _) => await LeggiSensoriAsync();
@@ -232,6 +248,7 @@ public sealed class MainForm : Form
         try
         {
             _ultimaFoto = await Task.Run(_monitor.Read);
+            RegistraStorico(_ultimaFoto);
             if (_pannelloSensori.Visible) MostraSensori();
         }
         catch (Exception ex)
@@ -275,6 +292,7 @@ public sealed class MainForm : Form
                 if (riga.SubItems[3].Text != r.Min) riga.SubItems[3].Text = r.Min;
                 if (riga.SubItems[4].Text != r.Max) riga.SubItems[4].Text = r.Max;
             }
+            AggiornaGrafico(coloraRighe: false);
             return;
         }
 
@@ -295,6 +313,59 @@ public sealed class MainForm : Form
         }
         _sensori.EndUpdate();
         _chiaviMostrate = chiavi;
+        AggiornaGrafico(coloraRighe: true);
+    }
+
+    /// <summary>Aggiunge i valori appena letti allo storico e toglie quelli più vecchi di 10 minuti.</summary>
+    private void RegistraStorico(SensorSnapshot foto)
+    {
+        DateTime limite = foto.TakenAt - DurataStorico;
+        foreach (var r in foto.Rows)
+        {
+            if (r.Raw is not float v) continue;
+            if (!_storico.TryGetValue(r.Key, out var punti))
+                _storico[r.Key] = punti = new List<(DateTime, float)>();
+            punti.Add((foto.TakenAt, v));
+            int vecchi = 0;
+            while (vecchi < punti.Count && punti[vecchi].Ora < limite) vecchi++;
+            if (vecchi > 0) punti.RemoveRange(0, vecchi);
+        }
+    }
+
+    /// <summary>Ridisegna il grafico con i sensori selezionati nell'elenco (massimo 6).</summary>
+    private void AggiornaGrafico(bool coloraRighe)
+    {
+        var foto = _ultimaFoto;
+        var perChiave = foto?.Rows.GroupBy(r => r.Key).ToDictionary(g => g.Key, g => g.First())
+            ?? new Dictionary<string, SensorRow>();
+        var serie = new List<SensorChart.Serie>();
+        var coloriRighe = new Dictionary<int, Color>();
+
+        foreach (int indice in _sensori.SelectedIndices)
+        {
+            if (serie.Count >= SensorChart.Colori.Length) break;
+            if (indice >= _chiaviMostrate.Count) continue;
+            string chiave = _chiaviMostrate[indice];
+            if (!perChiave.TryGetValue(chiave, out var r)) continue;
+
+            string componente = r.Hardware.Split(" - ")[0];
+            var punti = _storico.TryGetValue(chiave, out var p) ? p : new List<(DateTime, float)>();
+            coloriRighe[indice] = SensorChart.Colori[serie.Count];
+            serie.Add(new SensorChart.Serie($"{r.Name} ({componente})", r.Type, punti));
+        }
+        _grafico.Imposta(serie);
+
+        if (coloraRighe)
+        {
+            // Il testo delle righe nel grafico prende lo stesso colore della linea
+            _sensori.BeginUpdate();
+            foreach (ListViewItem riga in _sensori.Items)
+            {
+                var colore = coloriRighe.TryGetValue(riga.Index, out var c) ? c : _sensori.ForeColor;
+                if (riga.ForeColor != colore) riga.ForeColor = colore;
+            }
+            _sensori.EndUpdate();
+        }
     }
 
     /// <summary>Mostra il riquadro giallo se mancano i permessi o il driver PawnIO.</summary>
@@ -396,6 +467,13 @@ public sealed class MainForm : Form
         {
             _dettagli.Visible = false;
             _pannelloSensori.Visible = true;
+            if (!_divisoreSensoriImpostato && _divisoreSensori.Height > 200)
+            {
+                // Il grafico occupa circa 260 pixel in basso (adattati allo zoom dello schermo)
+                int altezzaGrafico = Math.Min((int)(260 * DeviceDpi / 96f), _divisoreSensori.Height / 2);
+                _divisoreSensori.SplitterDistance = _divisoreSensori.Height - altezzaGrafico;
+                _divisoreSensoriImpostato = true;
+            }
             _chiaviMostrate = new(); // forza il ridisegno completo
             MostraSensori();
             return;
