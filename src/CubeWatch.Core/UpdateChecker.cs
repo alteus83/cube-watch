@@ -8,6 +8,12 @@ namespace CubeWatch.Core;
 public sealed record UpdateInfo(Version Version, string DownloadUrl, string Notes);
 
 /// <summary>
+/// Esito del controllo: Update è la nuova versione (o null se non ce n'è),
+/// Error spiega perché il controllo non è riuscito (null se è andato bene).
+/// </summary>
+public sealed record UpdateCheckResult(UpdateInfo? Update, string? Error);
+
+/// <summary>
 /// Controlla su GitHub se esiste una versione più nuova di CubeWatch.
 /// Le versioni sono le "Release" del repository, create automaticamente a ogni compilazione.
 /// </summary>
@@ -27,23 +33,35 @@ public static class UpdateChecker
     }
 
     /// <summary>
-    /// Restituisce la nuova versione se ce n'è una, altrimenti null.
-    /// Se non c'è internet o GitHub non risponde, restituisce null senza dare errori.
+    /// Controlla se c'è una versione più nuova. Non dà mai errori: se qualcosa va storto
+    /// lo scrive in <see cref="UpdateCheckResult.Error"/>.
     /// </summary>
-    public static async Task<UpdateInfo?> CheckAsync(Version versioneAttuale, CancellationToken annulla = default)
+    public static async Task<UpdateCheckResult> CheckAsync(Version versioneAttuale, CancellationToken annulla = default)
     {
         try
         {
             using var http = CreaClient(TimeSpan.FromSeconds(8));
             using var risposta = await http.GetAsync($"https://api.github.com/repos/{Repository}/releases/latest", annulla);
-            if (!risposta.IsSuccessStatusCode) return null; // nessuna release o repository non pubblico
+            if (!risposta.IsSuccessStatusCode)
+            {
+                int codice = (int)risposta.StatusCode;
+                string motivo = codice switch
+                {
+                    404 => "GitHub non trova le versioni pubblicate. Probabilmente il repository è ancora privato: "
+                           + "gli aggiornamenti funzionano solo se è pubblico.",
+                    403 or 429 => "GitHub ha rifiutato temporaneamente la richiesta (troppi controlli). Riprova tra un'ora.",
+                    _ => $"GitHub ha risposto con il codice {codice}.",
+                };
+                return new UpdateCheckResult(null, motivo);
+            }
 
             using var json = JsonDocument.Parse(await risposta.Content.ReadAsStringAsync(annulla));
             var radice = json.RootElement;
 
             string tag = radice.GetProperty("tag_name").GetString() ?? "";
-            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var versione)) return null;
-            if (versione <= versioneAttuale) return null;
+            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var versione))
+                return new UpdateCheckResult(null, $"Numero di versione non riconosciuto: {tag}");
+            if (versione <= versioneAttuale) return new UpdateCheckResult(null, null);
 
             string? url = null;
             foreach (var file in radice.GetProperty("assets").EnumerateArray())
@@ -54,14 +72,23 @@ public static class UpdateChecker
                     break;
                 }
             }
-            if (url == null) return null;
+            if (url == null)
+                return new UpdateCheckResult(null, $"La versione {versione} non contiene il file {NomeFile}.");
 
             string note = radice.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-            return new UpdateInfo(versione, url, note.Trim());
+            return new UpdateCheckResult(new UpdateInfo(versione, url, note.Trim()), null);
         }
-        catch
+        catch (HttpRequestException)
         {
-            return null;
+            return new UpdateCheckResult(null, "Impossibile collegarsi a GitHub: controlla la connessione a internet.");
+        }
+        catch (TaskCanceledException)
+        {
+            return new UpdateCheckResult(null, "GitHub non ha risposto in tempo: riprova più tardi.");
+        }
+        catch (Exception ex)
+        {
+            return new UpdateCheckResult(null, ex.Message);
         }
     }
 

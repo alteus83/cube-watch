@@ -5,8 +5,11 @@ using CubeWatch.Core;
 // Con "--aggiornamenti" prova invece il controllo delle nuove versioni su GitHub
 if (args.Length > 0 && args[0] == "--aggiornamenti")
 {
-    var trovata = await UpdateChecker.CheckAsync(new Version(0, 0, 1));
-    Console.WriteLine(trovata == null ? "Nessun aggiornamento trovato" : $"Trovata {trovata.Version}: {trovata.DownloadUrl} - {trovata.Notes}");
+    var esito = await UpdateChecker.CheckAsync(new Version(0, 0, 1));
+    var trovata = esito.Update;
+    Console.WriteLine(esito.Error != null ? "Errore: " + esito.Error
+        : trovata == null ? "Nessun aggiornamento trovato"
+        : $"Trovata {trovata.Version}: {trovata.DownloadUrl} - {trovata.Notes}");
     return;
 }
 

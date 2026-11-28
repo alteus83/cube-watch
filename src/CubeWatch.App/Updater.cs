@@ -19,8 +19,18 @@ internal static class Updater
     public static async Task<bool> CheckAndAskAsync(Form finestra, bool silenzioso)
     {
         var attuale = UpdateChecker.CurrentVersion;
-        var nuova = await UpdateChecker.CheckAsync(attuale);
+        var esito = await UpdateChecker.CheckAsync(attuale);
 
+        // All'avvio non disturbiamo: eventuali problemi si vedono solo col controllo manuale
+        if (esito.Error != null)
+        {
+            if (!silenzioso)
+                MessageBox.Show(finestra, "Non è stato possibile controllare gli aggiornamenti.\n\n" + esito.Error,
+                    "CubeWatch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        var nuova = esito.Update;
         if (nuova == null)
         {
             if (!silenzioso)
