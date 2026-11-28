@@ -17,6 +17,12 @@ public static class PdfExporter
         // Licenza gratuita "Community" di QuestPDF (uso personale / piccole realtà)
         QuestPDF.Settings.License = LicenseType.Community;
 
+        // Usa i caratteri già installati in Windows (Segoe UI / Arial): il carattere interno
+        // della libreria non è disponibile quando il programma è un unico file .exe
+        QuestPDF.Settings.UseSystemFonts = true;
+        // Se un carattere dell'elenco manca, usa il primo disponibile invece di fermarsi con un errore
+        QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
+
         // Il PDF viene creato prima in memoria e scritto su disco solo se è completo:
         // così, in caso di errore, non resta un file vuoto.
         byte[] contenuto = Document.Create(documento =>
@@ -25,7 +31,7 @@ public static class PdfExporter
             {
                 pagina.Size(PageSizes.A4);
                 pagina.Margin(32);
-                pagina.DefaultTextStyle(s => s.FontSize(9.5f));
+                pagina.DefaultTextStyle(s => s.FontSize(9.5f).FontFamily("Segoe UI", "Arial", "DejaVu Sans"));
 
                 pagina.Header().PaddingBottom(10).Column(col =>
                 {
