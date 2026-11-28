@@ -43,7 +43,9 @@ internal static class GpuDetails
                 return null;
             }
 
-            uint? velMax = Leggi(7), corsieMax = Leggi(8), velAtt = Leggi(9), corsieAtt = Leggi(10);
+            // Numeri delle proprietà Windows: 9 = velocità attuale, 10 = corsie attuali,
+            // 11 = velocità massima, 12 = corsie massime (DEVPKEY_PciDevice_*)
+            uint? velAtt = Leggi(9), corsieAtt = Leggi(10), velMax = Leggi(11), corsieMax = Leggi(12);
             if (velAtt != null || corsieAtt != null)
                 e.Add("Collegamento PCIe attuale", DescriviPcie(velAtt, corsieAtt));
             if (velMax != null || corsieMax != null)
